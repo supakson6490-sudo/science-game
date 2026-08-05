@@ -1,0 +1,1005 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Cyber Fact-Checker AR: ภารกิจนักสืบไซเบอร์ (พฤกษศาสตร์)</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js" crossorigin="anonymous"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { prompt: ['Prompt', 'sans-serif'] },
+                    colors: {
+                        cyber: { 500: '#00f0ff', 600: '#00c3d9', 900: '#003b4d' },
+                        nature: { 400: '#34d399', 500: '#10b981', 800: '#065f46' }
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #050505; font-family: 'Prompt', sans-serif; touch-action: none; }
+        .glass { background: rgba(6, 95, 70, 0.25); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid rgba(52, 211, 153, 0.3); }
+        .glass-card { background: rgba(0, 0, 0, 0.7); backdrop-filter: blur(16px); border: 1px solid rgba(0, 240, 255, 0.4); box-shadow: 0 4px 30px rgba(0, 0, 0, 0.5); }
+        .text-glow { text-shadow: 0 0 10px rgba(0, 240, 255, 0.8), 0 0 20px rgba(0, 240, 255, 0.5); }
+        .text-glow-nature { text-shadow: 0 0 10px rgba(52, 211, 153, 0.8), 0 0 20px rgba(52, 211, 153, 0.5); }
+        
+        /* Video and Canvas perfectly aligned */
+        #webcam { position: absolute; width: 100vw; height: 100vh; object-fit: cover; transform: scaleX(-1); z-index: 1; opacity: 0.35; }
+        #gameCanvas { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 10; }
+        
+        /* UI Overlays */
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 20; pointer-events: none; }
+        .interactive { pointer-events: auto; }
+        
+        /* Animations */
+        @keyframes pulse-glow { 0%, 100% { box-shadow: 0 0 15px rgba(52, 211, 153, 0.4); } 50% { box-shadow: 0 0 30px rgba(52, 211, 153, 0.8); } }
+        .animate-glow { animation: pulse-glow 2.5s infinite; }
+        @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+        .animate-float { animation: float 3s ease-in-out infinite; }
+        
+        /* Loader */
+        .loader { border: 4px solid rgba(0, 240, 255, 0.2); border-top: 4px solid #00f0ff; border-radius: 50%; width: 40px; height: 40px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body class="text-white selection:bg-cyber-500 selection:text-black">
+
+    <video id="webcam" autoplay playsinline></video>
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer" class="flex flex-col justify-between p-4 md:p-6">
+        
+        <!-- HUD: Top Bar -->
+        <div id="hud" class="hidden flex justify-between items-start w-full">
+            <div class="glass px-4 py-2 rounded-xl flex items-center space-x-4">
+                <div>
+                    <div class="text-xs text-gray-300">Level</div>
+                    <div id="ui-level" class="text-xl font-bold text-cyber-500">1</div>
+                </div>
+                <div class="w-px h-8 bg-white/20"></div>
+                <div>
+                    <div class="text-xs text-gray-300">Score</div>
+                    <div id="ui-score" class="text-xl font-bold text-nature-400">0</div>
+                </div>
+                <div class="w-px h-8 bg-white/20"></div>
+                <div>
+                    <div class="text-xs text-gray-300">Time</div>
+                    <div id="ui-time" class="text-xl font-bold text-yellow-400">00:00</div>
+                </div>
+            </div>
+            
+            <div class="flex flex-col items-end space-y-2">
+                <div class="glass px-3 py-1 rounded-lg text-xs font-mono">
+                    FPS: <span id="ui-fps" class="text-cyber-500">0</span>
+                </div>
+                <div id="tracking-status" class="glass px-3 py-1 rounded-lg text-xs flex items-center space-x-2 text-yellow-400">
+                    <i class="fas fa-hand-paper"></i> <span>รอการตรวจจับมือ...</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Start Screen -->
+        <div id="start-screen" class="absolute inset-0 flex items-center justify-center interactive bg-black/70 backdrop-blur-md z-50">
+            <div class="glass-card rounded-2xl p-8 max-w-xl w-[90%] text-center transform transition-all animate-float">
+                <div class="text-5xl mb-4"><i class="fas fa-microscope text-nature-500 animate-pulse"></i></div>
+                <h1 class="text-3xl md:text-4xl font-bold mb-2 text-glow-nature">Cyber Fact-Checker AR</h1>
+                <h2 class="text-xl text-cyber-500 mb-6">ภารกิจนักสืบไซเบอร์: พฤกษศาสตร์</h2>
+                
+                <div class="text-left space-y-3 mb-8 bg-white/5 p-4 rounded-xl text-sm md:text-base border border-white/10">
+                    <p><i class="fas fa-bullseye text-nature-400 mr-2 w-5"></i> <strong>เป้าหมาย:</strong> ประเมินข้อมูลและสืบค้นความรู้ทางวิทยาศาสตร์</p>
+                    <p><i class="fas fa-hand-pointer text-cyber-500 mr-2 w-5"></i> <strong>วิธีเล่น (AR):</strong> ยกมือหน้ากล้อง ใช้ <strong>นิ้วชี้และนิ้วโป้งจีบเข้าหากัน</strong> เพื่อหยิบจับ</p>
+                    <p><i class="fas fa-mouse text-yellow-400 mr-2 w-5"></i> <strong>วิธีเล่น (สำรอง):</strong> ใช้เมาส์หรือนิ้วสัมผัสหน้าจอเพื่อลากการ์ด</p>
+                    <p><i class="fas fa-volume-up text-pink-400 mr-2 w-5"></i> <strong>ระบบเสียง:</strong> กรุณาเปิดเสียงเพื่อประสบการณ์ที่สมบูรณ์</p>
+                </div>
+                
+                <div id="loading-indicator" class="flex flex-col items-center justify-center space-y-3 hidden">
+                    <div class="loader"></div>
+                    <p class="text-cyber-500 animate-pulse font-bold tracking-widest">INITIALIZING AR CORE...</p>
+                </div>
+                
+                <button id="btn-start" class="w-full py-4 rounded-xl bg-gradient-to-r from-nature-500 to-cyber-600 text-white font-bold text-xl hover:scale-105 transition-transform shadow-[0_0_15px_rgba(52,211,153,0.6)]">
+                    เริ่มภารกิจ
+                </button>
+            </div>
+        </div>
+
+        <!-- Trivia Modal (Level Clear) -->
+        <div id="trivia-modal" class="absolute inset-0 flex items-center justify-center interactive bg-black/80 backdrop-blur-md z-40 hidden opacity-0 transition-opacity duration-500">
+            <div class="glass-card rounded-2xl p-6 md:p-8 max-w-2xl w-[90%] flex flex-col items-center text-center">
+                <h2 class="text-3xl font-bold text-yellow-400 mb-2">ข้อมูลยืนยันแล้ว!</h2>
+                <div class="flex justify-center space-x-2 mb-6" id="trivia-stars"></div>
+                
+                <div class="w-full h-48 md:h-64 rounded-xl overflow-hidden mb-4 relative border-2 border-nature-500">
+                    <img id="trivia-img" src="" alt="Knowledge" class="w-full h-full object-cover">
+                    <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black to-transparent h-20"></div>
+                </div>
+                
+                <h3 id="trivia-title" class="text-xl font-bold text-cyber-500 mb-2">เกร็ดความรู้</h3>
+                <p id="trivia-desc" class="text-gray-200 text-sm md:text-base mb-8 leading-relaxed"></p>
+                
+                <button id="btn-next-level" class="px-8 py-3 rounded-full bg-cyber-600 text-white font-bold hover:bg-cyber-500 transition-colors shadow-lg hover:shadow-cyan-500/50">
+                    วิเคราะห์ด่านต่อไป <i class="fas fa-forward ml-2"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- End Screen -->
+        <div id="end-screen" class="absolute inset-0 flex items-center justify-center interactive bg-black/90 backdrop-blur-lg z-50 hidden">
+            <div class="glass-card rounded-2xl p-8 max-w-lg w-[90%] text-center">
+                <div class="text-6xl mb-4 text-yellow-400"><i class="fas fa-trophy"></i></div>
+                <h1 class="text-4xl font-bold mb-2 text-glow-nature">Mission Complete!</h1>
+                <h2 class="text-xl text-gray-300 mb-6">คุณคือนักสืบไซเบอร์ระดับมาสเตอร์</h2>
+                
+                <div class="grid grid-cols-2 gap-4 mb-8">
+                    <div class="glass p-4 rounded-xl">
+                        <div class="text-sm text-gray-400">คะแนนรวม</div>
+                        <div id="end-score" class="text-3xl font-bold text-cyber-500">0</div>
+                    </div>
+                    <div class="glass p-4 rounded-xl">
+                        <div class="text-sm text-gray-400">เวลาที่ใช้</div>
+                        <div id="end-time" class="text-2xl font-bold text-yellow-400">00:00</div>
+                    </div>
+                </div>
+                
+                <div class="mb-8">
+                    <div class="text-sm text-gray-400 mb-1">ระดับความสำเร็จ</div>
+                    <div id="end-rank" class="text-5xl font-bold text-yellow-400 text-glow">S</div>
+                </div>
+                
+                <button id="btn-restart" class="w-full py-4 rounded-xl border-2 border-nature-500 text-nature-500 font-bold text-xl hover:bg-nature-500 hover:text-white transition-all">
+                    ทำภารกิจอีกครั้ง
+                </button>
+            </div>
+        </div>
+        
+        <!-- Feedback Toast -->
+        <div id="feedback-toast" class="absolute top-24 left-1/2 transform -translate-x-1/2 px-6 py-3 rounded-xl font-bold text-lg hidden transition-all z-30 shadow-[0_4px_20px_rgba(0,0,0,0.5)] border">
+            <!-- Text injected here -->
+        </div>
+    </div>
+
+    <script>
+        /**
+         * Game Data Structure
+         * Refined with highly specific, realistic Unsplash images
+         */
+        const gameData = [
+            {
+                level: 1,
+                type: "classify",
+                title: "คัดกรองแหล่งข้อมูลพฤกษศาสตร์",
+                instruction: "ลากการ์ด URL ไปยัง Server ที่ถูกต้อง (น่าเชื่อถือ / ไม่น่าเชื่อถือ)",
+                targets: [
+                    { id: "reliable", text: "ฐานข้อมูลน่าเชื่อถือ\n(Reliable)", color: "#10b981", icon: "✅" },
+                    { id: "unreliable", text: "เว็บไซต์สุ่มเสี่ยง\n(Unreliable)", color: "#ef4444", icon: "⚠️" }
+                ],
+                items: [
+                    { text: "botany.go.th", answer: "reliable", img: "https://images.unsplash.com/photo-1574169208507-84376144848b?ixlib=rb-4.0.3&auto=format&fit=crop&w=500&q=80", info: ".go.th เป็นเว็บไซต์หน่วยงานรัฐบาล มีความน่าเชื่อถือสูง" },
+                    { text: "magic-weed-cure.biz", answer: "unreliable", img: "https://images.unsplash.com/photo-1614064641913-6b2063d27ea5?ixlib=rb-4.0.3&auto=format&fit=crop&w=500&q=80", info: "โดเมน .biz ขาดความน่าเชื่อถือทางวิชาการ มักเป็นเชิงพาณิชย์" },
+                    { text: "agri-science.ac.th", answer: "reliable", img: "https://images.unsplash.com/photo-1532094349884-543bc11b234d?ixlib=rb-4.0.3&auto=format&fit=crop&w=500&q=80", info: ".ac.th เป็นสถาบันการศึกษา มีงานวิจัยอ้างอิง" },
+                    { text: "secret-plant-toxin.info", answer: "unreliable", img: "https://images.unsplash.com/photo-1504711434969-e33886168f5c?ixlib=rb-4.0.3&auto=format&fit=crop&w=500&q=80", info: "เว็บ .info มักเป็นข้อมูลทั่วไป ใครก็สร้างและเขียนเนื้อหาได้" }
+                ],
+                trivia: {
+                    title: "โดเมนเนม (Domain Name) บอกความน่าเชื่อถือ",
+                    desc: "การค้นหาข้อมูลทางวิทยาศาสตร์ ควรพึ่งพาโดเมนอย่าง .go.th (รัฐบาล) หรือ .ac.th (สถาบันการศึกษา) เพราะมีการตรวจสอบตัวตนก่อนจดทะเบียน จึงมีความน่าเชื่อถือสูงกว่าโดเมนทั่วไป (.com, .biz, .info)",
+                    img: "https://images.unsplash.com/photo-1501004318641-b39e6451bec6?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&q=80"
+                }
+            },
+            {
+                level: 2,
+                type: "swipe",
+                title: "Fact or Fake: พืชแปลกประหลาด",
+                instruction: "ลากการ์ดไปซ้าย (ข่าวปลอม/Fake) หรือ ขวา (ข่าวจริง/Fact)",
+                targets: [
+                    { id: "fake", text: "ข่าวปลอม\n(Fake News)", color: "#ef4444", icon: "❌" },
+                    { id: "fact", text: "ข่าวจริง\n(Fact)", color: "#3b82f6", icon: "✅" }
+                ],
+                items: [
+                    { 
+                        text: "กระบองเพชรสามารถดูดซับรังสี\nจากหน้าจอคอมพิวเตอร์ได้", 
+                        answer: "fake", 
+                        img: "https://images.unsplash.com/photo-1509316975850-ff9c5deb0cd9?auto=format&fit=crop&w=600&q=80", 
+                        info: "รังสีจากจอเป็นรังสีระดับต่ำมาก และต้นกระบองเพชรไม่สามารถดูดซับรังสีจากหน้าจอได้" 
+                    },
+                    { 
+                        text: "ต้นหม้อข้าวหม้อแกงลิง\nสามารถย่อยเนื้อสัตว์และแมลงได้", 
+                        answer: "fact", 
+                        img: "https://images.unsplash.com/photo-1518531933037-91b2f5f229cc?auto=format&fit=crop&w=600&q=80", 
+                        info: "เป็นพืชกินแมลง (Carnivorous plant) ที่ผลิตเอนไซม์ย่อยโปรตีนเพื่อหาธาตุอาหาร" 
+                    },
+                    { 
+                        text: "ต้นไม้ใหญ่ช่วยคายน้ำและให้ออกซิเจน\nช่วยลดอุณหภูมิรอบบ้านได้จริง", 
+                        answer: "fact", 
+                        img: "https://images.unsplash.com/photo-1542273917363-3b1817f69a2d?auto=format&fit=crop&w=600&q=80", 
+                        info: "กระบวนการคายน้ำ (Transpiration) ของต้นไม้ใหญ่ช่วยเพิ่มความชื้นและลดอุณหภูมิโดยรอบได้ 2-8 องศาเซลเซียส" 
+                    },
+                    { 
+                        text: "ว่านหางจระเข้รักษามะเร็ง\nระยะสุดท้ายให้หายขาดได้ 100%", 
+                        answer: "fake", 
+                        img: "https://images.unsplash.com/photo-1596547609652-9cf5d8d76921?auto=format&fit=crop&w=600&q=80", 
+                        info: "มีสรรพคุณช่วยสมานแผลและบรรเทาความร้อน แต่ไม่มีหลักฐานทางการแพทย์ยืนยันว่ารักษามะเร็งหายขาด" 
+                    }
+                ],
+                trivia: {
+                    title: "Check Before Share (ชัวร์ก่อนแชร์)",
+                    desc: "ข่าวลือเรื่องพืชและสมุนไพรมักถูกแชร์ต่อกันเป็นจำนวนมาก ควรตรวจสอบแหล่งที่มาจากสถาบันวิจัย พฤกษศาสตร์ หรือหน่วยงานรัฐก่อนหลงเชื่อเสมอ",
+                    img: "https://images.unsplash.com/photo-1550989460-0adf9ea622e2?auto=format&fit=crop&w=800&q=80"
+                }
+            },
+            {
+                level: 3,
+                type: "match",
+                title: "วิศวกร Keyword",
+                instruction: "ลากคำค้นหา (Keyword) ไปใส่ในสถานการณ์ที่เหมาะสมที่สุด",
+                items: [
+                    { id: "kw1", text: "\"กล้วยไม้ป่า\" AND \"ไทย\" filetype:pdf", img: "https://images.unsplash.com/photo-1520697223382-74780962dd87?ixlib=rb-4.0.3&auto=format&fit=crop&w=500&q=80" },
+                    { id: "kw2", text: "วิธีปลูก พลูด่าง แสงน้อย", img: "https://images.unsplash.com/photo-1614594975525-e45190c55d0b?ixlib=rb-4.0.3&auto=format&fit=crop&w=500&q=80" },
+                    { id: "kw3", text: "ต้นไม้รักษามะเร็ง ข่าวปลอม site:sure.or.th", img: "https://images.unsplash.com/photo-1588681664899-f142ff2dc9b1?ixlib=rb-4.0.3&auto=format&fit=crop&w=500&q=80" }
+                ],
+                targets: [
+                    { id: "kw2", text: "สถานการณ์: หาเทคนิคจัดสวนในห้อง\nที่แสงแดดส่องไม่ถึง", color: "#6366f1" },
+                    { id: "kw1", text: "สถานการณ์: ค้นหางานวิจัยฉบับเต็ม\nเรื่องกล้วยไม้เพื่อทำรายงาน", color: "#6366f1" },
+                    { id: "kw3", text: "สถานการณ์: ตรวจสอบข่าวลือในไลน์\nเรื่องยารักษามะเร็ง", color: "#6366f1" }
+                ],
+                trivia: {
+                    title: "พลังของ Search Operators",
+                    desc: "การใช้เครื่องหมายอย่าง quote \"...\" เพื่อบังคับคำ, AND เพื่อเชื่อมคำ, filetype: สำหรับหาประเภทไฟล์เอกสาร, และ site: เพื่อเจาะจงเว็บไซต์ ช่วยคัดกรองข้อมูลให้แม่นยำและประหยัดเวลาอย่างมาก",
+                    img: "https://images.unsplash.com/photo-1497435334941-8c899ee9e8e9?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&q=80"
+                }
+            }
+        ];
+
+        const state = {
+            currentLevel: 0,
+            score: 0,
+            combo: 0,
+            isPlaying: false,
+            pointer: { x: 0, y: 0, isPinching: false },
+            entities: [], // Draggable cards
+            targets: [],  // Drop zones
+            particles: [],
+            lastTime: 0,
+            loadedImages: {},
+            timerObj: null,
+            timeElapsed: 0 // In seconds
+        };
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const video = document.getElementById('webcam');
+        
+        const sfx = {
+            synth: null,
+            membrane: null,
+            poly: null,
+            isReady: false,
+            init: async () => {
+                if (sfx.isReady) return;
+                await Tone.start();
+                // Futuristic Synth for UI
+                sfx.synth = new Tone.Synth({ oscillator: { type: "square" }, envelope: { attack: 0.01, decay: 0.1, sustain: 0.1, release: 1 } }).toDestination();
+                sfx.synth.volume.value = -10;
+                
+                // Deep drum for grab
+                sfx.membrane = new Tone.MembraneSynth().toDestination();
+                sfx.membrane.volume.value = -15;
+                
+                // PolySynth for chords (Success/Level up)
+                sfx.poly = new Tone.PolySynth(Tone.Synth, { oscillator: { type: "triangle" } }).toDestination();
+                sfx.poly.volume.value = -12;
+                
+                sfx.isReady = true;
+            },
+            playClick: () => { if(sfx.isReady) sfx.synth.triggerAttackRelease("C6", "32n"); },
+            playGrab: () => { if(sfx.isReady) sfx.membrane.triggerAttackRelease("G2", "16n"); },
+            playCorrect: () => { 
+                if(!sfx.isReady) return;
+                const now = Tone.now();
+                sfx.poly.triggerAttackRelease(["C5", "E5", "G5"], "8n", now);
+            },
+            playWrong: () => { 
+                if(!sfx.isReady) return;
+                const now = Tone.now();
+                sfx.synth.triggerAttackRelease("C3", "16n", now);
+                sfx.synth.triggerAttackRelease("C2", "16n", now + 0.15);
+            },
+            playLevelUp: () => {
+                if(!sfx.isReady) return;
+                const now = Tone.now();
+                sfx.poly.triggerAttackRelease(["C4", "E4", "G4"], "8n", now);
+                sfx.poly.triggerAttackRelease(["F4", "A4", "C5"], "8n", now + 0.2);
+                sfx.poly.triggerAttackRelease(["G4", "B4", "D5"], "8n", now + 0.4);
+                sfx.poly.triggerAttackRelease(["C5", "E5", "G5", "C6"], "2n", now + 0.6);
+            }
+        };
+
+        function preloadImages() {
+            let urls = [];
+            gameData.forEach(lvl => {
+                if(lvl.trivia.img) urls.push(lvl.trivia.img);
+                lvl.items.forEach(item => { if(item.img) urls.push(item.img); });
+            });
+            urls = [...new Set(urls)]; // Unique
+            
+            urls.forEach(url => {
+                const img = new Image();
+                img.crossOrigin = "anonymous";
+                img.src = url;
+                state.loadedImages[url] = img;
+            });
+        }
+        preloadImages();
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            if(state.isPlaying) setupLevelUI();
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        let renderWidth, renderHeight, offsetX, offsetY;
+        function updateVideoMapping() {
+            if (!video.videoWidth) return;
+            const videoRatio = video.videoWidth / video.videoHeight;
+            const screenRatio = canvas.width / canvas.height;
+            
+            if (screenRatio > videoRatio) {
+                renderWidth = canvas.width;
+                renderHeight = canvas.width / videoRatio;
+                offsetX = 0;
+                offsetY = (canvas.height - renderHeight) / 2;
+            } else {
+                renderHeight = canvas.height;
+                renderWidth = canvas.height * videoRatio;
+                offsetX = (canvas.width - renderWidth) / 2;
+                offsetY = 0;
+            }
+        }
+
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+        hands.onResults(onResults);
+
+        function onResults(results) {
+            if (!state.isPlaying) return;
+            const statusEl = document.getElementById('tracking-status');
+            updateVideoMapping();
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                statusEl.innerHTML = '<i class="fas fa-hand-rock text-green-400"></i> <span class="text-green-400">ตรวจพบมือนักสืบ</span>';
+                const landmarks = results.multiHandLandmarks[0];
+                
+                const indexF = landmarks[8];
+                const thumbF = landmarks[4];
+                
+                // Mirror Correction
+                const idxX = offsetX + (1 - indexF.x) * renderWidth;
+                const idxY = offsetY + indexF.y * renderHeight;
+                const thmX = offsetX + (1 - thumbF.x) * renderWidth;
+                const thmY = offsetY + thumbF.y * renderHeight;
+                
+                state.pointer.x = (idxX + thmX) / 2;
+                state.pointer.y = (idxY + thmY) / 2;
+                
+                // Euclidean Distance
+                const dx = idxX - thmX;
+                const dy = idxY - thmY;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+                
+                const pinchThreshold = Math.min(canvas.width, canvas.height) * 0.08;
+                const wasPinching = state.pointer.isPinching;
+                state.pointer.isPinching = distance < pinchThreshold;
+
+                if (state.pointer.isPinching && !wasPinching) handleGrabStart();
+                else if (!state.pointer.isPinching && wasPinching) handleGrabEnd();
+
+                handleDrag();
+                
+                state.handLandmarks = landmarks.map(lm => ({
+                    x: offsetX + (1 - lm.x) * renderWidth,
+                    y: offsetY + lm.y * renderHeight
+                }));
+            } else {
+                statusEl.innerHTML = '<i class="fas fa-hand-paper text-yellow-400"></i> <span class="text-yellow-400">รอการตรวจจับมือ...</span>';
+                state.handLandmarks = null;
+                if(state.pointer.isPinching) {
+                    state.pointer.isPinching = false;
+                    handleGrabEnd();
+                }
+            }
+        }
+
+        const camera = new Camera(video, {
+            onFrame: async () => { await hands.send({image: video}); },
+            width: 1280,
+            height: 720
+        });
+
+        function updatePointer(e, isDown) {
+            if(!state.isPlaying) return;
+            e.preventDefault();
+            
+            let clientX, clientY;
+            if (e.touches && e.touches.length > 0) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            } else {
+                clientX = e.clientX;
+                clientY = e.clientY;
+            }
+            
+            state.pointer.x = clientX;
+            state.pointer.y = clientY;
+            
+            if (isDown !== null) {
+                const wasPinching = state.pointer.isPinching;
+                state.pointer.isPinching = isDown;
+                
+                if (isDown && !wasPinching) handleGrabStart();
+                else if (!isDown && wasPinching) handleGrabEnd();
+            }
+            handleDrag();
+        }
+
+        canvas.addEventListener('mousedown', (e) => updatePointer(e, true));
+        canvas.addEventListener('mousemove', (e) => updatePointer(e, null));
+        window.addEventListener('mouseup', (e) => updatePointer(e, false));
+        canvas.addEventListener('touchstart', (e) => updatePointer(e, true), {passive: false});
+        canvas.addEventListener('touchmove', (e) => updatePointer(e, null), {passive: false});
+        window.addEventListener('touchend', (e) => updatePointer(e, false));
+
+        let draggingEntity = null;
+
+        function handleGrabStart() {
+            for (let i = state.entities.length - 1; i >= 0; i--) {
+                const ent = state.entities[i];
+                if (state.pointer.x > ent.x && state.pointer.x < ent.x + ent.w &&
+                    state.pointer.y > ent.y && state.pointer.y < ent.y + ent.h) {
+                    
+                    draggingEntity = ent;
+                    sfx.playGrab();
+                    
+                    // Bring to front
+                    state.entities.splice(i, 1);
+                    state.entities.push(draggingEntity);
+                    break;
+                }
+            }
+        }
+
+        function handleDrag() {
+            if (draggingEntity && state.pointer.isPinching) {
+                // Lerp for smooth dragging
+                draggingEntity.x += (state.pointer.x - draggingEntity.w / 2 - draggingEntity.x) * 0.5;
+                draggingEntity.y += (state.pointer.y - draggingEntity.h / 2 - draggingEntity.y) * 0.5;
+            }
+        }
+
+        function handleGrabEnd() {
+            if (!draggingEntity) return;
+            
+            let droppedOn = null;
+            const cx = draggingEntity.x + draggingEntity.w / 2;
+            const cy = draggingEntity.y + draggingEntity.h / 2;
+
+            for (const target of state.targets) {
+                if (cx > target.x && cx < target.x + target.w &&
+                    cy > target.y && cy < target.y + target.h) {
+                    droppedOn = target;
+                    break;
+                }
+            }
+
+            if (droppedOn) processDrop(draggingEntity, droppedOn);
+            else {
+                createParticles(cx, cy, "#ef4444", 10);
+                // Simple snap back
+                draggingEntity.x = draggingEntity.origX;
+                draggingEntity.y = draggingEntity.origY;
+            }
+            draggingEntity = null;
+        }
+
+        function processDrop(entity, target) {
+            const levelInfo = gameData[state.currentLevel];
+            let isCorrect = false;
+
+            if (levelInfo.type === "classify" || levelInfo.type === "swipe") {
+                isCorrect = (entity.data.answer === target.id);
+            } else if (levelInfo.type === "match") {
+                isCorrect = (entity.data.id === target.id);
+            }
+
+            if (isCorrect) {
+                state.combo++;
+                let points = 100;
+                if(state.combo >= 3) points *= 2;
+                else if(state.combo >= 2) points *= 1.5;
+                state.score += points;
+                
+                sfx.playCorrect();
+                showToast(`✅ วิเคราะห์ถูกต้อง! +${points}`, "rgba(16, 185, 129, 0.9)", "border-green-400");
+                createParticles(target.x + target.w/2, target.y + target.h/2, "#10b981", 40);
+                
+                state.entities = state.entities.filter(e => e !== entity);
+                updateHUD();
+                
+                if (state.entities.length === 0) {
+                    setTimeout(levelClear, 800);
+                }
+            } else {
+                state.combo = 0;
+                sfx.playWrong();
+                showToast(`❌ ข้อมูลไม่สอดคล้อง!\n${entity.data.info || ''}`, "rgba(239, 68, 68, 0.9)", "border-red-400");
+                createParticles(target.x + target.w/2, target.y + target.h/2, "#ef4444", 20);
+                
+                entity.x = entity.origX;
+                entity.y = entity.origY;
+                updateHUD();
+            }
+        }
+
+        function showToast(msg, bgColor, borderColor) {
+            const toast = document.getElementById('feedback-toast');
+            toast.innerText = msg;
+            toast.style.backgroundColor = bgColor;
+            toast.className = `absolute top-24 left-1/2 transform -translate-x-1/2 px-6 py-3 rounded-xl font-bold text-lg transition-all z-30 shadow-[0_4px_20px_rgba(0,0,0,0.5)] border ${borderColor}`;
+            toast.style.opacity = 1;
+            
+            setTimeout(() => {
+                toast.style.opacity = 0;
+                setTimeout(() => toast.classList.add('hidden'), 300);
+            }, 2500);
+        }
+
+        function setupLevelUI() {
+            state.entities = [];
+            state.targets = [];
+            const lvl = gameData[state.currentLevel];
+            
+            const w = canvas.width;
+            const h = canvas.height;
+            const isMobile = w < 768;
+
+            const items = [...lvl.items].sort(() => Math.random() - 0.5);
+
+            if (lvl.type === "classify") {
+                const binW = isMobile ? w * 0.45 : 320;
+                const binH = isMobile ? 120 : 150;
+                const gap = isMobile ? 10 : 60;
+                
+                state.targets.push({
+                    id: lvl.targets[0].id, text: lvl.targets[0].text, color: lvl.targets[0].color,
+                    x: w/2 - binW - gap/2, y: h - binH - 40, w: binW, h: binH
+                });
+                state.targets.push({
+                    id: lvl.targets[1].id, text: lvl.targets[1].text, color: lvl.targets[1].color,
+                    x: w/2 + gap/2, y: h - binH - 40, w: binW, h: binH
+                });
+
+                const cardW = isMobile ? 240 : 300;
+                const cardH = isMobile ? 240 : 300;
+                items.forEach((item, i) => {
+                    const offsetX = (Math.random() - 0.5) * (w*0.25);
+                    const offsetY = (Math.random() - 0.5) * (h*0.2);
+                    state.entities.push({
+                        data: item,
+                        x: w/2 - cardW/2 + offsetX, y: h/2 - cardH/2 - 60 + offsetY,
+                        w: cardW, h: cardH,
+                        origX: w/2 - cardW/2 + offsetX, origY: h/2 - cardH/2 - 60 + offsetY
+                    });
+                });
+            } 
+            else if (lvl.type === "swipe") {
+                const zoneW = isMobile ? 120 : 250;
+                
+                state.targets.push({ // Left
+                    id: lvl.targets[0].id, text: `◀ ลากมาทางซ้าย\n\n${lvl.targets[0].text}`, color: lvl.targets[0].color,
+                    x: 0, y: 150, w: zoneW, h: h - 200
+                });
+                state.targets.push({ // Right
+                    id: lvl.targets[1].id, text: `ลากมาทางขวา ▶\n\n${lvl.targets[1].text}`, color: lvl.targets[1].color,
+                    x: w - zoneW, y: 150, w: zoneW, h: h - 200
+                });
+
+                const cardW = isMobile ? w - (zoneW*2) + 20 : 420;
+                const cardH = isMobile ? 320 : 380;
+                items.forEach((item, i) => {
+                    state.entities.push({
+                        data: item,
+                        x: w/2 - cardW/2, y: h/2 - cardH/2,
+                        w: cardW, h: cardH,
+                        origX: w/2 - cardW/2, origY: h/2 - cardH/2
+                    });
+                });
+            }
+            else if (lvl.type === "match") {
+                const tW = isMobile ? w * 0.95 : 450;
+                const tH = isMobile ? 90 : 110;
+                
+                lvl.targets.forEach((t, i) => {
+                    const ty = isMobile ? 110 + i*(tH+10) : 130 + i*(tH+20);
+                    const tx = isMobile ? w/2 - tW/2 : w/2 - tW - 30;
+                    state.targets.push({
+                        id: t.id, text: t.text, color: t.color,
+                        x: tx, y: ty, w: tW, h: tH
+                    });
+                });
+
+                const cW = isMobile ? w * 0.85 : 380;
+                const cH = isMobile ? 65 : 85;
+                items.forEach((item, i) => {
+                    const cy = isMobile ? h - 260 + i*(cH+15) : 130 + i*(cH+40);
+                    const cx = isMobile ? w/2 - cW/2 : w/2 + 30;
+                    state.entities.push({
+                        data: item,
+                        x: cx, y: cy, w: cW, h: cH,
+                        origX: cx, origY: cy
+                    });
+                });
+            }
+        }
+
+        function drawRoundRect(x, y, w, h, radius, fill, stroke) {
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.lineTo(x + w - radius, y);
+            ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+            ctx.lineTo(x + w, y + h - radius);
+            ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+            ctx.lineTo(x + radius, y + h);
+            ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+            ctx.lineTo(x, y + radius);
+            ctx.quadraticCurveTo(x, y, x + radius, y);
+            ctx.closePath();
+            
+            if(fill) { ctx.fillStyle = fill; ctx.fill(); }
+            if(stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
+        }
+
+        function drawText(text, x, y, align = 'center', color = '#fff', font = '20px Prompt') {
+            ctx.fillStyle = color;
+            ctx.font = font;
+            ctx.textAlign = align;
+            ctx.textBaseline = 'middle';
+            
+            const lines = String(text).split('\n');
+            const fontSizeMatch = font.match(/\d+/);
+            const fontSize = fontSizeMatch ? parseInt(fontSizeMatch[0], 10) : 20;
+            const lineHeight = fontSize * 1.3;
+            const startY = y - (lines.length - 1) * lineHeight / 2;
+            
+            lines.forEach((line, i) => {
+                ctx.shadowColor = 'rgba(0,0,0,0.9)';
+                ctx.shadowBlur = 5;
+                ctx.fillText(line, x, startY + i * lineHeight);
+                ctx.shadowBlur = 0;
+            });
+        }
+
+        function drawParticles() {
+            for (let i = state.particles.length - 1; i >= 0; i--) {
+                const p = state.particles[i];
+                ctx.fillStyle = p.color;
+                ctx.globalAlpha = p.life;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+                
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.025; // slightly faster fade
+                
+                if (p.life <= 0) state.particles.splice(i, 1);
+            }
+            ctx.globalAlpha = 1.0;
+        }
+
+        let frameCount = 0;
+        let lastFpsTime = 0;
+
+        function drawLoop(time) {
+            requestAnimationFrame(drawLoop);
+            if (!state.isPlaying) return;
+
+            frameCount++;
+            if (time - lastFpsTime >= 1000) {
+                document.getElementById('ui-fps').innerText = frameCount;
+                frameCount = 0;
+                lastFpsTime = time;
+            }
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            const lvl = gameData[state.currentLevel];
+            drawText(`Mission ${lvl.level}: ${lvl.title}`, canvas.width/2, 70, 'center', '#00f0ff', 'bold 30px Prompt');
+            drawText(lvl.instruction, canvas.width/2, 105, 'center', '#e2e8f0', '18px Prompt');
+
+            state.targets.forEach(t => {
+                ctx.shadowColor = t.color;
+                ctx.shadowBlur = 20;
+                // Add a slight pulse effect based on time
+                const pulse = Math.sin(time / 200) * 5;
+                drawRoundRect(t.x - pulse/2, t.y - pulse/2, t.w + pulse, t.h + pulse, 15, 'rgba(0,0,0,0.6)', t.color);
+                ctx.shadowBlur = 0;
+                drawText(t.text, t.x + t.w/2, t.y + t.h/2, 'center', '#ffffff', 'bold 20px Prompt');
+            });
+
+            const drawCard = (e, isDragging) => {
+                const isMatchLevel = lvl.type === "match";
+                const scale = isDragging ? 1.08 : 1;
+                const cx = e.x + e.w/2;
+                const cy = e.y + e.h/2;
+                const w = e.w * scale;
+                const h = e.h * scale;
+                const x = cx - w/2;
+                const y = cy - h/2;
+
+                ctx.save();
+                if(isDragging) {
+                    ctx.shadowColor = '#00f0ff';
+                    ctx.shadowBlur = 25;
+                } else {
+                    ctx.shadowColor = 'rgba(0,0,0,0.6)';
+                    ctx.shadowBlur = 10;
+                }
+
+                drawRoundRect(x, y, w, h, 15, 'rgba(15, 30, 45, 0.95)', '#00f0ff');
+                ctx.shadowBlur = 0;
+
+                if (!isMatchLevel && e.data.img) {
+                    const img = state.loadedImages[e.data.img];
+                    
+                    // Card image header frame background
+                    const grad = ctx.createLinearGradient(x, y + 8, x, y + h - 80);
+                    grad.addColorStop(0, '#0f291e');
+                    grad.addColorStop(1, '#061712');
+                    ctx.fillStyle = grad;
+                    ctx.beginPath();
+                    ctx.roundRect(x + 8, y + 8, w - 16, h - 80, 10);
+                    ctx.fill();
+
+                    if (img && img.complete && img.naturalWidth !== 0) {
+                        ctx.save();
+                        ctx.beginPath();
+                        ctx.roundRect(x + 8, y + 8, w - 16, h - 80, 10);
+                        ctx.clip();
+                        ctx.drawImage(img, x + 8, y + 8, w - 16, h - 80);
+                        ctx.restore();
+                    } else {
+                        // Fallback botanical icon while image is loading
+                        drawText("🪴", cx, y + (h - 80) / 2 - 10, 'center', '#34d399', '52px Prompt');
+                        drawText("กำลังโหลดรูปพืช...", cx, y + (h - 80) / 2 + 35, 'center', '#a7f3d0', '14px Prompt');
+                    }
+                    drawText(e.data.text, cx, y + h - 38, 'center', '#fff', '18px Prompt');
+                } else {
+                    if (e.data.img && isMatchLevel) {
+                         const img = state.loadedImages[e.data.img];
+                         if (img && img.complete && img.naturalWidth !== 0) {
+                             ctx.save();
+                             ctx.beginPath();
+                             ctx.roundRect(x+8, y+8, h-16, h-16, 8);
+                             ctx.clip();
+                             ctx.drawImage(img, x+8, y+8, h-16, h-16);
+                             ctx.restore();
+                         }
+                         drawText(e.data.text, x + h + 10, cy, 'left', '#fff', '17px Prompt');
+                    } else {
+                        drawText(e.data.text, cx, cy, 'center', '#fff', '18px Prompt');
+                    }
+                }
+                ctx.restore();
+            };
+
+            state.entities.forEach(e => { if(e !== draggingEntity) drawCard(e, false); });
+            if (draggingEntity) drawCard(draggingEntity, true);
+
+            drawParticles();
+
+            // AR Skeleton overlay
+            if (state.handLandmarks) {
+                ctx.strokeStyle = 'rgba(0, 240, 255, 0.5)';
+                ctx.lineWidth = 2.5;
+                
+                const connections = [
+                    [0,1],[1,2],[2,3],[3,4], // Thumb
+                    [0,5],[5,6],[6,7],[7,8], // Index
+                    [5,9],[9,13],[13,17],[0,17] // Palm base
+                ];
+                
+                ctx.beginPath();
+                connections.forEach(conn => {
+                    const p1 = state.handLandmarks[conn[0]];
+                    const p2 = state.handLandmarks[conn[1]];
+                    ctx.moveTo(p1.x, p1.y);
+                    ctx.lineTo(p2.x, p2.y);
+                });
+                ctx.stroke();
+
+                const idx = state.handLandmarks[8];
+                const thm = state.handLandmarks[4];
+                
+                ctx.fillStyle = state.pointer.isPinching ? '#10b981' : '#00f0ff';
+                ctx.beginPath(); ctx.arc(idx.x, idx.y, 6, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(thm.x, thm.y, 6, 0, Math.PI*2); ctx.fill();
+            }
+
+            // Cursor visualization
+            ctx.beginPath();
+            ctx.arc(state.pointer.x, state.pointer.y, state.pointer.isPinching ? 12 : 20, 0, Math.PI * 2);
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = state.pointer.isPinching ? '#10b981' : '#00f0ff';
+            ctx.stroke();
+            ctx.fillStyle = state.pointer.isPinching ? 'rgba(16, 185, 129, 0.4)' : 'rgba(0, 240, 255, 0.15)';
+            ctx.fill();
+        }
+
+        function createParticles(x, y, color, count) {
+            for(let i=0; i<count; i++) {
+                state.particles.push({
+                    x, y,
+                    vx: (Math.random() - 0.5) * 12,
+                    vy: (Math.random() - 0.5) * 12,
+                    size: Math.random() * 6 + 2,
+                    color: color,
+                    life: 1.0
+                });
+            }
+        }
+
+        function formatTime(seconds) {
+            const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+            const s = (seconds % 60).toString().padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        function updateHUD() {
+            document.getElementById('ui-level').innerText = state.currentLevel + 1;
+            document.getElementById('ui-score').innerText = state.score;
+        }
+
+        async function startGame() {
+            sfx.playClick();
+            await sfx.init(); // Initialize audio context on user gesture
+            
+            document.getElementById('start-screen').classList.add('hidden');
+            document.getElementById('btn-start').classList.add('hidden');
+            document.getElementById('loading-indicator').classList.remove('hidden');
+            
+            camera.start().then(() => {
+                document.getElementById('start-screen').classList.add('hidden');
+                document.getElementById('hud').classList.remove('hidden');
+                resetGameState();
+            }).catch(err => {
+                console.error("Camera access denied or unavailable", err);
+                // Fallback direct start
+                document.getElementById('start-screen').classList.add('hidden');
+                document.getElementById('hud').classList.remove('hidden');
+                resetGameState();
+            });
+        }
+
+        function resetGameState() {
+            state.score = 0;
+            state.combo = 0;
+            state.currentLevel = 0;
+            state.timeElapsed = 0;
+            updateHUD();
+            setupLevelUI();
+            state.isPlaying = true;
+            
+            if(state.timerObj) clearInterval(state.timerObj);
+            state.timerObj = setInterval(() => {
+                if(state.isPlaying) {
+                    state.timeElapsed++;
+                    document.getElementById('ui-time').innerText = formatTime(state.timeElapsed);
+                }
+            }, 1000);
+            
+            requestAnimationFrame(drawLoop);
+        }
+
+        function levelClear() {
+            state.isPlaying = false;
+            sfx.playLevelUp();
+            
+            const lvl = gameData[state.currentLevel];
+            const modal = document.getElementById('trivia-modal');
+            
+            document.getElementById('trivia-title').innerText = lvl.trivia.title;
+            document.getElementById('trivia-desc').innerText = lvl.trivia.desc;
+            document.getElementById('trivia-img').src = lvl.trivia.img;
+            
+            let stars = 1;
+            if(state.combo >= lvl.items.length) stars = 3;
+            else if(state.combo > 0) stars = 2;
+            
+            let starHtml = '';
+            for(let i=0; i<3; i++) {
+                starHtml += `<i class="fas fa-star text-4xl mx-1 ${i < stars ? 'text-yellow-400 drop-shadow-[0_0_8px_rgba(250,204,21,0.8)]' : 'text-gray-600'}"></i>`;
+            }
+            document.getElementById('trivia-stars').innerHTML = starHtml;
+            
+            modal.classList.remove('hidden');
+            void modal.offsetWidth; // Reflow
+            modal.classList.remove('opacity-0');
+        }
+
+        function nextLevel() {
+            sfx.playClick();
+            const modal = document.getElementById('trivia-modal');
+            modal.classList.add('opacity-0');
+            
+            setTimeout(() => {
+                modal.classList.add('hidden');
+                
+                state.currentLevel++;
+                if (state.currentLevel >= gameData.length) {
+                    showEndScreen();
+                } else {
+                    state.combo = 0;
+                    updateHUD();
+                    setupLevelUI();
+                    state.isPlaying = true;
+                }
+            }, 500);
+        }
+
+        function showEndScreen() {
+            if(state.timerObj) clearInterval(state.timerObj);
+            sfx.playLevelUp(); // Play victory sound
+            
+            const end = document.getElementById('end-screen');
+            document.getElementById('hud').classList.add('hidden');
+            
+            document.getElementById('end-score').innerText = state.score;
+            document.getElementById('end-time').innerText = formatTime(state.timeElapsed);
+            
+            // Calculate Rank based on score and time
+            let rank = 'C';
+            if(state.score > 2000 && state.timeElapsed < 120) rank = 'S';
+            else if(state.score > 1500) rank = 'A';
+            else if(state.score > 800) rank = 'B';
+            
+            const rankEl = document.getElementById('end-rank');
+            rankEl.innerText = rank;
+            if (rank === 'S') rankEl.className = 'text-6xl font-bold text-yellow-400 text-glow animate-pulse';
+            else if (rank === 'A') rankEl.className = 'text-6xl font-bold text-cyber-500 text-glow';
+            else rankEl.className = 'text-6xl font-bold text-white';
+            
+            end.classList.remove('hidden');
+        }
+
+        // EVENT LISTENERS
+        document.getElementById('btn-start').addEventListener('click', startGame);
+        document.getElementById('btn-next-level').addEventListener('click', nextLevel);
+        document.getElementById('btn-restart').addEventListener('click', () => {
+            sfx.playClick();
+            document.getElementById('end-screen').classList.add('hidden');
+            document.getElementById('hud').classList.remove('hidden');
+            resetGameState();
+        });
+
+    </script>
+</body>
+</html>
